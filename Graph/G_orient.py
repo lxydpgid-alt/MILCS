@@ -87,15 +87,43 @@ class G_orient:
             return None
         return x_env, y_env, t_env
 
-    def _any_in_sepset(self, local_sepsets: Dict[str, Separation_Set], target: Node, x: Node, y: Node) -> bool:
-        for ss in local_sepsets.values():
+    def _arrowheads_by_env(self, local_pags_by_env) -> Dict[str, set]:
+        """
+        For each dataset, collect {(x, y)} such that some local structure learned from it has x *-> y.
+        """
+        arrows = {}
+        for env, pags in local_pags_by_env.items():
+            s = set()
+            for local_pag in pags:
+                for edge in local_pag.edges(data=True):
+                    e = edge[2]['edge']
+                    if e.rmark == Mark.ARROW:
+                        s.add((e.start.name, e.end.name))
+                    if e.lmark == Mark.ARROW:
+                        s.add((e.end.name, e.start.name))
+            arrows[env] = s
+        return arrows
+
+    def _any_in_sepset(self, local_sepsets: Dict[str, Separation_Set], arrows: Dict[str, set],
+                       target: Node, x: Node, y: Node) -> bool:
+        """
+        True if some dataset D_i satisfies both:
+          (1) x *-> target is learned from D_i;
+          (2) target is in a minimal SepSet_i(x, y), i.e., a recorded separating set of minimum size
+              (conditioning sets are searched in increasing size).
+        """
+        for env, ss in local_sepsets.items():
+            if (x.name, target.name) not in arrows.get(env, set()):
+                continue
             resolved = self._resolve_nodes_in_env(ss, x, y, target)
             if resolved is None:
                 continue
             x_env, y_env, t_env = resolved
-            if ss.has_sepset(x_env, y_env) and ss.is_in_sepset(
-                target=t_env, node1=x_env, node2=y_env
-            ):
+            if not ss.has_sepset(x_env, y_env):
+                continue
+            sepsets = ss.get_sepset(x_env, y_env)
+            k = min(len(s) for s in sepsets)
+            if any(t_env in s for s in sepsets if len(s) == k):
                 return True
         return False
 
@@ -104,12 +132,12 @@ class G_orient:
         self,
         pag: MixGraph,
         local_sepsets: Dict[str, Separation_Set],
+        arrows: Dict[str, set],
         update_flag: bool,
     ):
         """
-        If b o-* r, and a *-> b, a and r are not adjacent, and b in SepSet(a,r),
-        then orient b o-* r as b -> r.
-        Here, SepSet(a,r) / membership are checked in LOCAL sepsets, any env satisfies => orient.
+        If b o-* r, and a *-> b, a and r are not adjacent, and there exists a dataset D_i such that
+        a *-> b is learned from D_i and b is in a minimal SepSet_i(a,r), then orient b o-* r as b -> r.
         """
         for b, r in pag.get_circ_star_Edge():
             for a in pag.get_into_nodes(b):
@@ -117,7 +145,7 @@ class G_orient:
                     continue
                 if pag.has_edge(a, r):
                     continue
-                if self._any_in_sepset(local_sepsets, b, a, r):
+                if self._any_in_sepset(local_sepsets, arrows, b, a, r):
                     changed = self._record_orient(
                         pag=pag,
                         node1=b,
@@ -135,14 +163,16 @@ class G_orient:
 
         return pag, update_flag
 
-    def orient_rules(self, G: MixGraph, local_sepsets: Dict[str, Separation_Set]) -> MixGraph:
+    def orient_rules(self, G: MixGraph, local_sepsets: Dict[str, Separation_Set],
+                     local_pags_by_env: Dict[str, list]) -> MixGraph:
         """
         Apply rules iteratively until convergence.
-        Uses LOCAL sepsets only (any env supports).
+        local_pags_by_env: env name -> all local structures learned from that dataset.
         """
+        arrows = self._arrowheads_by_env(local_pags_by_env)
         update_flag = True
         while update_flag:
             update_flag = False
-            G, update_flag = self.Rule_1(G, local_sepsets, update_flag)
+            G, update_flag = self.Rule_1(G, local_sepsets, arrows, update_flag)
 
         return G
