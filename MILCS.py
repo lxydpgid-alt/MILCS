@@ -63,6 +63,7 @@ def collect_local_pags(
     dags: dict,
     env_learners: dict,
     global_sepsets: dict,
+    local_pags_by_env: dict,
 ) -> list:
     local_pags = []
     for name, dag_df in dags.items():
@@ -72,6 +73,9 @@ def collect_local_pags(
         learner = env_learners[name]
         local_pag = learn_local(learner, target_name)
         local_pags.append(local_pag)
+        # Keep every local structure learned from this environment, so that Orient_G can
+        # check from which dataset an arrowhead is learned.
+        local_pags_by_env.setdefault(name, []).append(local_pag)
         if name not in global_sepsets:
             # Each round returns a separation set.
             global_sepsets[name] = learner.sepsets
@@ -86,6 +90,7 @@ def process_target(
     dags: dict,
     env_learners: dict,
     global_sepsets: dict,
+    local_pags_by_env: dict,
     orienter,
     pending_removed_edges: set,
 ) -> tuple[MixGraph, list]:
@@ -99,6 +104,7 @@ def process_target(
         dags=dags,
         env_learners=env_learners,
         global_sepsets=global_sepsets,
+        local_pags_by_env=local_pags_by_env,
     )
     if not local_pags:
         return G, local_pags
@@ -108,7 +114,7 @@ def process_target(
         G=G,
     )
     G = prune_edges(G, local_pags, pending_removed_edges)
-    G = orienter.orient_rules(G, global_sepsets)
+    G = orienter.orient_rules(G, global_sepsets, local_pags_by_env)
     return G, local_pags
 # Add a missing edge or refine an existing one; only handle edges adjacent to the current node of this round.
 def merge_pags(local_pags, target_name, G=None):
@@ -386,6 +392,7 @@ if __name__ == "__main__":
     removed_edges = set()  # Record edges that have been permanently removed.
     pending_removed_edges = set()  # Record edges newly found this round and pending batch removal.
     global_sepsets = {}
+    local_pags_by_env = {}  # environment name -> all local structures learned from it
     orienter = G_orient()
     # Initialize the global graph.
     G = None
@@ -456,6 +463,7 @@ if __name__ == "__main__":
             dags=dags,
             env_learners=env_learners,
             global_sepsets=global_sepsets,
+            local_pags_by_env=local_pags_by_env,
             orienter=orienter,
             pending_removed_edges=pending_removed_edges,
         )
